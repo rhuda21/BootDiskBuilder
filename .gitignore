@@ -1,0 +1,16 @@
+# Build output; publish the executable as a GitHub Release asset.
+/BootDiskBuilder.exe
+
+# Generated images and logs.
+*.iso
+*.log
+
+# Downloaded build dependency and updater staging/backup files.
+/scripts/wimboot
+*.update-*.exe
+*.update-backup
+
+# IDE output.
+.vs/
+bin/
+obj/
