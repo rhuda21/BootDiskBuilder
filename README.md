@@ -31,7 +31,7 @@ The result is intended for one discoverable boot menu across mixed operating-sys
 - Administrator privileges.
 - Approximately 20 GB of free space in the work folder for a normal build, plus additional temporary space for DISM.
 - Internet access for the first WSL setup and for downloading the `wimboot` loader if it is not already cached.
-- The `scripts` folder must remain beside the executable and contain `build_iso_shell_uefi.sh`.
+- No separate scripts folder is needed with the release executable. It extracts the bundled ISO builder script to `%LOCALAPPDATA%\BootDiskBuilder\scripts\<version>` when it starts.
 
 WSL setup and Linux package installation are handled automatically when possible. The builder uses Ubuntu and installs:
 
@@ -53,7 +53,7 @@ Run `build.bat` or double-click it in Windows Explorer:
 build.bat
 ```
 
-The script uses `csc.exe` from `.NET Framework 4`, so no separate Visual Studio project or SDK is required. It embeds `app.ico` as the executable icon and creates `BootDiskBuilder.exe` in the project directory. Keep `app.ico` beside `build.bat` when compiling.
+The script uses `csc.exe` from `.NET Framework 4`, so no separate Visual Studio project or SDK is required. It embeds `app.ico` and `scripts\build_iso_shell_uefi.sh` into the executable, then creates `BootDiskBuilder.exe` in the project directory. Keep both `app.ico` and the `scripts` folder beside `build.bat` when compiling.
 
 You can also run the existing `BootDiskBuilder.exe` directly.
 
@@ -134,7 +134,7 @@ Blank Blu-ray media must match the capacity and format supported by the optical 
 
 The Windows application inspects and mounts each ISO, identifies its contents, exports selected Windows editions with DISM, copies Linux and WinPE files, and creates the boot folders and GRUB configuration.
 
-The build then passes the prepared disc tree to WSL, where `scripts/build_iso_shell_uefi.sh`:
+The app extracts its bundled `build_iso_shell_uefi.sh` to Local AppData, then passes the prepared disc tree to WSL, where the script:
 
 1. Creates the BIOS and UEFI GRUB components.
 2. Builds an UEFI Shell startup image.

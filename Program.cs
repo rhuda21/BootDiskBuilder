@@ -602,6 +602,33 @@ namespace BootDiskBuilder
         }
     }
 
+    static class BundledBuilderScript
+    {
+        const string ResourceName = "BootDiskBuilder.build_iso_shell_uefi.sh";
+
+        public static string Extract()
+        {
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrEmpty(localAppData))
+                throw new InvalidOperationException("Windows did not provide a Local AppData folder.");
+
+            string version = typeof(BundledBuilderScript).Assembly.GetName().Version.ToString();
+            string directory = Path.Combine(localAppData, "BootDiskBuilder", "scripts", version);
+            Directory.CreateDirectory(directory);
+
+            using (Stream source = typeof(BundledBuilderScript).Assembly.GetManifestResourceStream(ResourceName))
+            {
+                if (source == null)
+                    throw new InvalidOperationException("The ISO builder script is missing from this executable. Rebuild it with build.bat.");
+
+                string destinationPath = Path.Combine(directory, "build_iso_shell_uefi.sh");
+                using (FileStream destination = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    source.CopyTo(destination);
+            }
+            return directory;
+        }
+    }
+
     // ------------------------------------------------------------------ main form
     class MainForm : Form
     {
@@ -627,7 +654,7 @@ namespace BootDiskBuilder
         bool busy;
         string lastIso;
 
-        public MainForm()
+        public MainForm(string bundledScriptsDir)
         {
             Text = "BootDisk Builder";
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -639,8 +666,6 @@ namespace BootDiskBuilder
             DragEnter += delegate(object s, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
             DragDrop += delegate(object s, DragEventArgs e) { AddIsos((string[])e.Data.GetData(DataFormats.FileDrop)); };
             HandleCreated += delegate { Sys.DarkTitleBar(Handle); };
-
-            string exeDir = AppDomain.CurrentDomain.BaseDirectory;
 
             TableLayoutPanel root = new TableLayoutPanel();
             root.Dock = DockStyle.Fill; root.ColumnCount = 1; root.RowCount = 3;
@@ -702,8 +727,7 @@ namespace BootDiskBuilder
             right.Controls.Add(cmbDisc); y += 50;
             txtWork = AddPathRow(right, "Work folder (needs ~20 GB free)", @"C:\BootDisk_Build", ref y, delegate { PickFolder(txtWork); });
             txtOut = AddPathRow(right, "Save ISO as", @"E:\Master_MultiBoot.iso", ref y, delegate { PickSave(); });
-            txtScripts = AddPathRow(right, "Builder script folder", exeDir, ref y, delegate { PickFolder(txtScripts); });
-            if (File.Exists(Path.Combine(exeDir, "scripts", "build_iso_shell_uefi.sh"))) txtScripts.Text = Path.Combine(exeDir, "scripts");
+            txtScripts = AddPathRow(right, "Builder script folder", bundledScriptsDir, ref y, delegate { PickFolder(txtScripts); });
 
             chkQuick = new CheckBox(); chkQuick.Text = "Quick test build (skips install image and Linux squashfs, ~2 GB)"; chkQuick.AutoSize = true; chkQuick.Location = new Point(18, y); chkQuick.ForeColor = Theme.Text;
             chkQuick.CheckedChanged += delegate { RefreshPlan(); };
@@ -1377,7 +1401,15 @@ namespace BootDiskBuilder
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            string scriptsDirectory;
+            try { scriptsDirectory = BundledBuilderScript.Extract(); }
+            catch (Exception e)
+            {
+                MessageBox.Show("Could not prepare the bundled ISO builder script:\r\n" + e.Message,
+                    "BootDisk Builder", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            Application.Run(new MainForm(scriptsDirectory));
         }
     }
 }
