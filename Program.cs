@@ -18,8 +18,8 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 namespace BootDiskBuilder
 {
@@ -56,6 +56,10 @@ namespace BootDiskBuilder
         public string KernelFile = "vmlinuz";
         public string InitrdFile = "initrd";
         public string LinuxDir = "casper";    // casper (Ubuntu family) or live (Debian family)
+        public string Layout = ""; // archiso, miso, or dracut
+        public string BaseDir = "";
+        public string KernelPath = "";
+        public string InitrdPath = "";
         public string Slug = "";              // folder name when not placed at the disc root
         public bool AtRoot = true;
     }
@@ -198,6 +202,10 @@ namespace BootDiskBuilder
                     info.InstallBytes = new FileInfo(f).Length;
                     ReadEditions(info, f, log);
                 }
+                else if (InspectExtended(r, info))
+                {
+                    if (info.Product.Length == 0) info.Product = info.Label;
+                }
                 else if (Directory.Exists(Path_(r, "casper") ?? "?") || Directory.Exists(Path_(r, "live") ?? "?") || File.Exists(Path_(r, ".disk\\info") ?? "?"))
                 {
                     info.Kind = IsoKind.Linux;
@@ -251,6 +259,55 @@ namespace BootDiskBuilder
             }
             finally { Sys.DismountIso(path); }
             return info;
+        }
+
+        // Detect complete live layouts before accepting them. Installer-only media
+        // and network-only recipes need different boot arguments and are excluded.
+        static bool InspectExtended(string root, IsoInfo info)
+        {
+            string px = "images\\pxeboot";
+            if (Path_(root, "LiveOS\\squashfs.img") != null &&
+                Path_(root, px + "\\vmlinuz") != null && Path_(root, px + "\\initrd.img") != null)
+            {
+                info.Kind = IsoKind.Linux;
+                info.Layout = "dracut";
+                info.KernelPath = "images/pxeboot/vmlinuz";
+                info.InitrdPath = "images/pxeboot/initrd.img";
+                return true;
+            }
+            foreach (string basePath in Directory.GetDirectories(root))
+            {
+                string baseName = System.IO.Path.GetFileName(basePath);
+                if (!Regex.IsMatch(baseName, @"^[A-Za-z0-9_-]+$")) continue;
+                foreach (string arch in new string[] { "x86_64", "i686" })
+                {
+                    string archDir = System.IO.Path.Combine(basePath, arch);
+                    if (!Directory.Exists(archDir)) continue;
+                    bool archiso = File.Exists(System.IO.Path.Combine(archDir, "airootfs.sfs")) ||
+                        File.Exists(System.IO.Path.Combine(archDir, "airootfs.erofs"));
+                    bool miso = File.Exists(System.IO.Path.Combine(archDir, "rootfs.sfs")) ||
+                        File.Exists(System.IO.Path.Combine(archDir, "livefs.sfs")) ||
+                        File.Exists(System.IO.Path.Combine(archDir, "desktopfs.sfs"));
+                    if (!archiso && !miso) continue;
+                    string boot = archiso ? System.IO.Path.Combine(basePath, "boot", arch) : System.IO.Path.Combine(root, "boot");
+                    if (!Directory.Exists(boot)) continue;
+                    string[] names = Directory.GetFiles(boot).Select(System.IO.Path.GetFileName).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+                    foreach (string kernel in names.Where(x => x.StartsWith("vmlinuz", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        string suffix = kernel.Substring(7);
+                        string init = names.FirstOrDefault(x => string.Equals(x, "initramfs" + suffix + ".img", StringComparison.OrdinalIgnoreCase))
+                            ?? names.FirstOrDefault(x => string.Equals(x, "initramfs.img", StringComparison.OrdinalIgnoreCase));
+                        if (init == null || !Regex.IsMatch(kernel + init, @"^[A-Za-z0-9_.-]+$")) continue;
+                        info.Kind = IsoKind.Linux;
+                        info.Layout = archiso ? "archiso" : "miso";
+                        info.BaseDir = baseName;
+                        info.KernelPath = (archiso ? baseName + "/boot/" + arch : "boot") + "/" + kernel;
+                        info.InitrdPath = (archiso ? baseName + "/boot/" + arch : "boot") + "/" + init;
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
 
         static string Path_(string root, string rel)
@@ -1178,6 +1235,29 @@ namespace BootDiskBuilder
                 foreach (IsoInfo lin in linuxList)
                 {
                     ln++;
+                    if (lin.Layout.Length > 0)
+                    {
+                        lin.AtRoot = false;
+                        string slug = Regex.Replace(Path.GetFileNameWithoutExtension(lin.FileName), "[^A-Za-z0-9]+", "-").Trim('-');
+                        if (slug.Length > 24) slug = slug.Substring(0, 24);
+                        lin.Slug = (slug.Length == 0 ? "live" : slug) + "-" + ln;
+                        Log("== Copying Linux: " + lin.FileName + " (" + lin.Layout + ") ==", Theme.Accent);
+                        string drive = Mount(lin, mounted);
+                        string target = Path.Combine(work, "linux", lin.Slug);
+                        string[] dirs = lin.Layout == "dracut" ? new string[] { "LiveOS", "images/pxeboot" } :
+                            (lin.Layout == "miso" ? new string[] { lin.BaseDir, "boot" } : new string[] { lin.BaseDir });
+                        foreach (string dir in dirs)
+                        {
+                            string source = Path.Combine(drive + "\\", dir.Replace('/', '\\'));
+                            string destination = Path.Combine(target, dir.Replace('/', '\\'));
+                            string exclude = quick ? " /XF *.sfs *.erofs squashfs.img" : "";
+                            rc = Exec("robocopy.exe", Sys.Q(source) + " " + Sys.Q(destination) + " /E" + exclude + " /NFL /NDL /NJH /NJS /NP /R:1 /W:1", null);
+                            Need(rc < 8, "robocopy " + dir + " failed (" + rc + ").");
+                        }
+                        Exec("cmd.exe", "/c attrib -r " + Sys.Q(work + "\\*") + " /s /d", null);
+                        Unmount(lin, mounted);
+                        continue;
+                    }
                     if (!rootUsed.Contains(lin.LinuxDir)) { lin.AtRoot = true; rootUsed.Add(lin.LinuxDir); lin.Slug = ""; }
                     else
                     {
@@ -1321,6 +1401,24 @@ namespace BootDiskBuilder
                 nm = nm.Replace("\"", "").Replace("\\", "").Replace("$", "");
                 string uniq = nm; int u = 2; while (used.Contains(uniq)) { uniq = nm + " (" + u + ")"; u++; }
                 used.Add(uniq); nm = uniq;
+                if (lin.Layout.Length > 0)
+                {
+                    string prefix = "/linux/" + lin.Slug + "/";
+                    string args = lin.Layout == "dracut" ?
+                        "root=live:CDLABEL=MULTIBOOT rd.live.image rd.live.dir=" + prefix.Trim('/') + "/LiveOS ro" :
+                        (lin.Layout == "archiso" ? "archisobasedir=" : "misobasedir=") + prefix.Trim('/') + "/" + lin.BaseDir +
+                        (lin.Layout == "archiso" ? " archisolabel=MULTIBOOT" : " misolabel=MULTIBOOT");
+                    string kernel = prefix + lin.KernelPath;
+                    string initrd = prefix + lin.InitrdPath;
+                    foreach (bool safe in new bool[] { false, true })
+                    {
+                        s.Append("menuentry \"" + nm + (safe ? " (safe graphics)" : " (live)") + "\" {\n");
+                        s.Append("    search --no-floppy --set=root --file " + kernel + "\n");
+                        s.Append("    linux " + kernel + " " + args + (safe ? " nomodeset" : "") + "\n");
+                        s.Append("    initrd " + initrd + "\n}\n\n");
+                    }
+                    continue;
+                }
                 string dirPath = lin.AtRoot ? "/" + lin.LinuxDir : "/linux/" + lin.Slug + "/" + lin.LinuxDir;
                 string media = lin.AtRoot ? "" : " live-media-path=" + dirPath;
                 string boot = lin.LinuxDir == "casper" ? "boot=casper" : "boot=live components";

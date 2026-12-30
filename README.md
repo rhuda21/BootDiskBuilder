@@ -7,7 +7,7 @@ BootDisk Builder creates a single BIOS/UEFI bootable ISO containing selected edi
 ## Features
 
 - Combines Windows editions from multiple Windows ISO files into one `install.wim`.
-- Supports Windows, WinPE, Ubuntu-family live ISOs (`casper`), and Debian-family live ISOs (`live`).
+- Supports Windows, WinPE, and several Linux live layouts, including experimental ArchISO, Miso and dracut support.
 - Generates both BIOS and UEFI boot entries through GRUB and the UEFI Shell.
 - Includes a disc capacity estimate with DVD, DVD DL, Blu-ray 25/50/100 GB, and unlimited options.
 - Provides a quick test ISO that skips the full Windows image and Linux squashfs data.
@@ -91,13 +91,19 @@ The boot base supplies the boot files and should preferably be a UEFI-ready Wind
 
 ### Linux layout
 
-The first detected Ubuntu-family ISO is copied to `/casper`, and the first Debian-family ISO is copied to `/live`. Additional Linux ISOs are copied beneath `/linux/<name>` and launched using `live-media-path`.
+The builder detects these live media layouts from their files.
 
-Supported live ISOs must contain:
+- Ubuntu family uses `casper/vmlinuz*` and `casper/initrd*`.
+- Debian family uses `live/vmlinuz*` and `live/initrd*`.
+- ArchISO uses `<base>/<arch>/airootfs.sfs` or `airootfs.erofs` and matching kernel and initramfs files under `<base>/boot/<arch>`.
+- Manjaro-style Miso uses `<base>/<arch>/rootfs.sfs`, `livefs.sfs`, or `desktopfs.sfs` with matching files under `boot`.
+- Fedora-style dracut live media uses `LiveOS/squashfs.img` and `images/pxeboot/vmlinuz` and `initrd.img`.
 
-- Ubuntu family: `/casper/vmlinuz*` and `/casper/initrd*`
-- Debian family: `/live/vmlinuz*` and `/live/initrd*`
+The first casper and live trees are placed at the disc root. Additional trees use `/linux/<name>`. ArchISO, Miso and dracut trees each get their own directory under `/linux`. Their GRUB entries use the disc label `MULTIBOOT` to locate the live files.
 
+ArchISO, Miso and dracut support is experimental. Test the finished disc in BIOS and UEFI virtual machines with the full live filesystem included. Distribution releases can change their initramfs behavior. Installer-only and network-only media, Alpine, openSUSE KIWI and other layouts are not supported by these recipes.
+
+For a local detection smoke test, compile `LayoutTests.cs` with the .NET Framework C# compiler beside the built executable and run `LayoutTests.exe`. The test creates temporary directory fixtures and checks layout recognition without mounting ISOs.
 ### Disc type limits
 
 The disc selection is advisory:
